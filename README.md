@@ -1,51 +1,83 @@
-# muse-code-handbook
++-[ muse-code-handbook ]-------------------------------+
+| field notes for muse spark glimmer and muse code |
++------------------------------------------------------+
 
-Field notes for **Muse Spark**, **Glimmer** (local delegate), and **Muse Code CLI** — setup, skills hygiene, MCP fleet, and operational lessons from `rocm-aibox`.
+field notes for muse spark glimmer local delegate and muse code cli — setup skills hygiene mcp fleet and operational lessons from rocm-aibox
 
-Public, PHI-redacted mirror of local runbook. Private ops detail stays in `heraldstack`/`secure-access` repos.
+public phi-redacted mirror of local runbook — private ops stays in heraldstack and secure-access repos
 
-- **Muse Spark** — hosted model `muse-spark-1.2-contributor` via `~/.config/muse/settings.json` (`provider=meta`)
-- **Glimmer** — local 30b delegate at `http://127.0.0.1:8181/v1`, supervised by `heraldstack-firecracker/muse-code/glimmer/glimmer_supervisor.py` (cold-start ~8s, idle 300s, shares `gpu_lock` with fc-pool)
-- **Muse Code CLI** — `~/.local/bin/muse` → `muse-bin-<version>`, skills in `.agents/skills`, MCP bridges in `heraldstack-mcp/launchers`
+## document control
+
+| field          | value                                                     |
+| -------------- | --------------------------------------------------------- |
+| doc id         | hs-muse-handbook-readme                                   |
+| version        | 0.2.0                                                     |
+| owner          | bryanchasko + heraldstack                                 |
+| classification | public — phi redacted                                     |
+| last reviewed  | 2026-09-02                                                |
+| review cycle   | 30 days                                                   |
+| canonical      | https://github.com/chasko-labs/muse-code-handbook         |
+| compliance     | heraldstack STYLE_GUIDE.md + iso 9001 doc control pattern |
+
+## compliance — read this first
+
+this repo ships under heraldstack writing and naming standards from day one — iso doc control lives at the top so every later lesson builds on it
+
+- writing — [heraldstack style guide](docs/compliance/writing-standards.md) mirrors `heraldstack-mcp/STYLE_GUIDE.md` — ascii headers lowercase plain ascii future-facing tense no banned words
+- naming — [naming conventions](docs/compliance/naming-conventions.md) mirrors `heraldstack/docs/adr/0002-slug-standard-hs-prefix.md` — `hs-<collective>-<tier>-<persona>-<role>` and file slug rules
+- doc control — [iso document control](docs/compliance/iso-document-control.md) — id version owner classification review cycle and phi redaction gate
+- no github actions — blocked by global pre-commit hook — ci lives on aws codebuild per heraldstack policy
+
+before publishing any lesson run `rg -n "946179|AKIA|arn:aws" docs/` — must be clean
+
+## what this is
+
+- muse spark — hosted model `muse-spark-1.2-contributor` via `~/.config/muse/settings.json` (`provider=meta`)
+- glimmer — local 30b delegate at `http://127.0.0.1:8181/v1` supervised by `heraldstack-firecracker/muse-code/glimmer/glimmer_supervisor.py` — cold-start ~8s idle teardown 300s shares `gpu_lock` with fc-pool
+- muse code cli — `~/.local/bin/muse` launcher skills in `.agents/skills` mcp bridges in `heraldstack-mcp/launchers`
 
 ## quick links
 
-- [Architecture — Muse Spark + Glimmer](docs/architecture/muse-spark-glimmer.md)
-- [MCP fleet](docs/architecture/mcp-fleet.md)
-- [Skills hygiene — shadow dedup + vitals fix](docs/lessons/2026-09-02-skills-hygiene.md)
-- [Runbook — skills list & cleanup](docs/runbooks/skills-cleanup.md)
+- [compliance — iso doc control](docs/compliance/iso-document-control.md)
+- [compliance — naming conventions](docs/compliance/naming-conventions.md)
+- [compliance — writing standards](docs/compliance/writing-standards.md)
+- [architecture — muse spark + glimmer](docs/architecture/muse-spark-glimmer.md)
+- [architecture — mcp fleet](docs/architecture/mcp-fleet.md)
+- [lesson — 2026-09-02 skills hygiene](docs/lessons/2026-09-02-skills-hygiene.md)
+- [runbook — skills cleanup](docs/runbooks/skills-cleanup.md)
 
 ## repo layout
 
 ```
 docs/
-  architecture/   # spark/glimmer/mcp, session memory, host layout
-  lessons/        # dated field notes (what broke, what fixed, why)
+  compliance/     # iso doc control naming writing — read first
+  architecture/   # spark glimmer mcp host layout
+  lessons/        # dated field notes — YYYY-MM-DD-slug.md
   runbooks/       # repeatable checklists
 ```
 
-## local paths (rocm-aibox)
+## local paths — rocm-aibox
 
-| What               | Path                                                                                 |
+| what               | path                                                                                 |
 | ------------------ | ------------------------------------------------------------------------------------ |
-| Muse binary        | `~/.local/bin/muse`                                                                  |
-| Settings           | `~/.config/muse/settings.json`                                                       |
-| Skills (project)   | `.agents/skills` (workspace root)                                                    |
-| Skills (personal)  | `~/.agents/skills` — same dir as above when workspace is `$HOME`                     |
-| Skills (Claude)    | `~/.claude/skills`                                                                   |
-| Workshop KB        | `~/.config/muse/knowledge/braket-workshop/`                                          |
-| Session memory     | `~/.kiro/session-memory/muse-code-orchestrator.md`                                   |
-| Glimmer supervisor | `~/code/heraldstack/heraldstack-firecracker/muse-code/glimmer/glimmer_supervisor.py` |
-| MCP launchers      | `~/code/heraldstack/heraldstack-mcp/launchers/`                                      |
+| muse binary        | `~/.local/bin/muse`                                                                  |
+| settings           | `~/.config/muse/settings.json`                                                       |
+| skills project     | `.agents/skills` — workspace root                                                    |
+| skills personal    | `~/.agents/skills` — same dir as above when workspace is `$HOME`                     |
+| skills claude      | `~/.claude/skills`                                                                   |
+| workshop kb        | `~/.config/muse/knowledge/braket-workshop/`                                          |
+| session memory     | `~/.kiro/session-memory/muse-code-orchestrator.md`                                   |
+| glimmer supervisor | `~/code/heraldstack/heraldstack-firecracker/muse-code/glimmer/glimmer_supervisor.py` |
+| mcp launchers      | `~/code/heraldstack/heraldstack-mcp/launchers/`                                      |
 
 ## visibility
 
-Public repo — no PHI, no secrets, no account numbers, no SSNs. Account IDs shown as `<redacted>` or `chasko-labs` org. Secrets live in AWS SSM (`/heraldstack/shared/*`), never on disk. Before publishing a lesson, `rg -n "946179428633|AKIA|arn:aws" docs/` must be clean.
+public — no phi no secrets no account numbers no ssns — account ids shown as `<redacted>` — secrets live in aws ssm `/heraldstack/shared/*` never on disk
 
 ## contributing
 
-Lessons are dated `YYYY-MM-DD-slug.md` with: Context → Symptom → Root cause → Fix → Verification → Takeaway. One lesson per change. Reference `muse skills list --source all` output for skills claims.
+lessons are dated `YYYY-MM-DD-slug.md` with context symptom root cause fix verification takeaway — one lesson per change — reference `muse skills list --source all` output for skills claims — every doc carries a control block at top
 
 ## license
 
-MIT — see `LICENSE`
+mit — see `LICENSE`
