@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "provider": "meta",
+  "model": "muse-spark-1.3",
+  "reasoning_effort": "medium",
+  "model_reasoning_efforts": {
+    "muse-ember-1.0": "xhigh",
+    "muse-spark-1.3": "xhigh",
+    "muse-spark-1.3-contributor": "high",
+    "muse-wonder-1.0": "xhigh",
+    "muse-wonder-full-1.0": "xhigh"
+  },
+  "context": {
+    "foreign_personal_rules": false,
+    "foreign_personal_skills": false
+  },
+  "mcpServers": {
+    "aws-mcp": {
+      "transport": "stdio",
+      "command": "bash",
+      "args": [
+        "-c",
+        "/home/bryanchasko/code/heraldstack/heraldstack-mcp/launchers/aws/aws-mcp.sh"
+      ],
+      "env": {
+        "PATH": "/home/bryanchasko/.local/bin:/usr/local/bin:/usr/bin:/bin"
+      }
+    },
+    "aws-mcp-readonly": {
+      "transport": "stdio",
+      "command": "bash",
+      "args": [
+        "-c",
+        "/home/bryanchasko/code/heraldstack/heraldstack-mcp/launchers/aws/aws-mcp-readonly.sh"
+      ],
+      "env": {
+        "PATH": "/home/bryanchasko/.local/bin:/usr/local/bin:/usr/bin:/bin"
+      }
+    },
+    "comfyui": {
+      "transport": "stdio",
+      "command": "bash",
+      "args": [
+        "-c",
+        "/home/bryanchasko/code/heraldstack/heraldstack-mcp/launchers/bridges/comfyui-bridge.sh"
+      ],
+      "env": {
+        "PATH": "/home/bryanchasko/.nvm/versions/node/v24.14.0/bin:/home/bryanchasko/.local/bin:/usr/local/bin:/usr/bin:/bin"
+      }
+    },
+    "context7": {
+      "transport": "stdio",
+      "command": "bash",
+      "args": [
+        "-c",
+        "/home/bryanchasko/code/heraldstack/heraldstack-mcp/launchers/bridges/context7-bridge.sh"
+      ],
+      "env": {
+        "PATH": "/home/bryanchasko/.nvm/versions/node/v24.14.0/bin:/home/bryanchasko/.local/bin:/usr/local/bin:/usr/bin:/bin"
+      }
+    },
+    "docker-mcp": {
+      "transport": "stdio",
+      "command": "bash",
+      "args": [
+        "-c",
+        "/home/bryanchasko/code/heraldstack/heraldstack-mcp/launchers/utils/docker-mcp.sh"
+      ],
+      "env": {
+        "PATH": "/home/bryanchasko/.local/bin:/usr/local/bin:/usr/bin:/bin"
+      }
+    },
+    "github": {
+      "transport": "stdio",
+      "command": "bash",
+      "args": [
+        "-c",
+        "/home/bryanchasko/code/heraldstack/heraldstack-mcp/launchers/core/github.sh"
+      ],
+      "env": {
+        "PATH": "/usr/local/bin:/usr/bin:/bin"
+      }
+    },
+    "rocm-filesystem": {
+      "transport": "stdio",
+      "command": "bash",
+      "args": ["-c", "/home/bryanchasko/.config/muse/mcp-filesystem-muse.sh"],
+      "env": {
+        "PATH": "/home/bryanchasko/.nvm/versions/node/v24.14.0/bin:/home/bryanchasko/.local/bin:/usr/local/bin:/usr/bin:/bin"
+      }
+    },
+    "s3vectors": {
+      "transport": "stdio",
+      "command": "bash",
+      "args": [
+        "-c",
+        "/home/bryanchasko/code/heraldstack/heraldstack-mcp/launchers/bridges/s3vectors-bridge.sh"
+      ],
+      "env": {
+        "PATH": "/home/bryanchasko/.nvm/versions/node/v24.14.0/bin:/home/bryanchasko/.local/bin:/usr/local/bin:/usr/bin:/bin"
+      }
+    },
+    "valkey": {
+      "transport": "stdio",
+      "command": "bash",
+      "args": [
+        "-c",
+        "/home/bryanchasko/code/heraldstack/heraldstack-mcp/launchers/bridges/valkey-bridge.sh"
+      ],
+      "env": {
+        "PATH": "/home/bryanchasko/.nvm/versions/node/v24.14.0/bin:/home/bryanchasko/.local/bin:/usr/local/bin:/usr/bin:/bin"
+      }
+    }
+  },
+  "session_retention_days": 30,
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash ~/.kiro/hooks/floor.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash ~/.kiro/hooks/session-start.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "contributor_mode_enabled": true,
+  "contributor_mode_disclosure_acknowledged": true
+}
