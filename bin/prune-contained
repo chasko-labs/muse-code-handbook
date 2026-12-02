@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# prune-contained [branch...]: delete local branches whose content is fully backed up, without a pull request.
+# usage: bin/prune-contained [branch...]   (run inside the repo checkout; no args: every local branch except main/master)
+# a branch goes only when deleting it loses nothing, proved one of two ways:
+#   1. every commit on it is reachable from an origin ref (for example a branch cut from another agent's branch
+#      whose commits all landed on origin). nothing is unique to the local clone.
+#   2. every commit unique to the local clone has its patch already in origin/main (squash-merged under another
+#      hash). proved with git cherry: each unique commit shows '-'.
+# a bare claim that a change "is in main" never counts: only the two proofs above delete. local only: origin is
+# read, never written. main and master never go. a branch checked out in any worktree, or the current branch of
+# this checkout, is kept.
+# stdout: one "pruned <branch> (<proof>)" or "kept <branch>: <reason>" line per branch. exit 0, or 2 outside a git repo.
+set -uo pipefail
+git rev-parse --git-dir >/dev/null 2>&1 || {
+	sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' >&2
+	exit 2
+}
+if [ $# -gt 0 ]; then
+	BRANCHES=("$@")
+else
+	mapfile -t BRANCHES < <(git for-each-ref --format='%(refname:short)' refs/heads | grep -vxE 'main|master')
+fi
+MAIN_REF=$(git rev-parse -q --verify refs/remotes/origin/main 2>/dev/null)
+for b in "${BRANCHES[@]}"; do
+	case "$b" in main | master | "") continue ;; esac
+	if [ "$(git branch --show-current 2>/dev/null)" = "$b" ]; then
+		echo "kept $b: current branch here"
+		continue
+	fi
+	if git worktree list --porcelain 2>/dev/null | grep -qxF "branch refs/heads/$b"; then
+		echo "kept $b: checked out in a worktree"
+		continue
+	fi
+	local_tip=$(git rev-parse -q --verify "refs/heads/$b" 2>/dev/null)
+	if [ -z "$local_tip" ]; then
+		echo "kept $b: no such branch here"
+		continue
+	fi
+	unique=$(git rev-list "$local_tip" --not --remotes=origin 2>/dev/null)
+	if [ -z "$unique" ]; then
+		if git branch -q -D "$b" 2>/dev/null; then
+			echo "pruned $b (every commit reachable from origin)"
+		else
+			echo "kept $b: proof held but the delete failed"
+		fi
+		continue
+	fi
+	if [ -z "$MAIN_REF" ]; then
+		echo "kept $b: local-only commits and no origin/main to compare"
+		continue
+	fi
+	count=0
+	applied=0
+	for c in $unique; do
+		count=$((count + 1))
+		if ! git cat-file -e "$c^^{commit}" 2>/dev/null; then
+			continue
+		fi
+		line=$(git cherry "$MAIN_REF" "$c" "$c^" 2>/dev/null)
+		case "$line" in
+		"- "*) applied=$((applied + 1)) ;;
+		esac
+	done
+	if [ "$applied" = "$count" ] && [ "$count" -gt 0 ]; then
+		if git branch -q -D "$b" 2>/dev/null; then
+			echo "pruned $b ($count local-only commits, every patch already in origin/main)"
+		else
+			echo "kept $b: proof held but the delete failed"
+		fi
+		continue
+	fi
+	first=${unique%%[[:space:]]*}
+	short=$(git rev-parse --short "$first" 2>/dev/null)
+	echo "kept $b: commit ${short:-unknown} is not on origin and its patch is not in origin/main"
+done
+exit 0

@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# muse-sessions-prune: reclaim session log and view-cache disk and file handles.
+# usage: bin/muse-sessions-prune [--apply] [--days N] [ROOT ...]
+#   no flag is a dry run: prints what would be removed and the total, changes nothing.
+#   --apply removes the listed directories with `rm -rf`, one at a time, then prints the total.
+#   --days N keeps directories newer than N days (default 30, env MUSE_RETENTION_DAYS).
+#   ROOT defaults to ~/.local/share/muse/sessions (env MUSE_SESSIONS_ROOT).
+# removes only two shapes, both regenerable caches/logs:
+#   <ROOT>/2026/MM/DD day directories older than the retention (dated session logs)
+#   <ROOT>/.msp-view-*/<uuid> view-cache directories older than the retention (journal-*.bin)
+# anything newer, anything live (a directory holding a *.lock file), and anything else under ROOT is kept.
+# every removal is printed. exit: 0 ok, 1 an --apply removal failed, 2 usage.
+set -uo pipefail
+
+DAYS="${MUSE_RETENTION_DAYS:-30}"
+ROOTS=()
+APPLY=0
+usage() {
+	echo "usage: bin/muse-sessions-prune [--apply] [--days N] [ROOT ...]" >&2
+	exit 2
+}
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--apply)
+		APPLY=1
+		shift
+		;;
+	--days)
+		[ $# -ge 2 ] || usage
+		DAYS="$2"
+		shift 2
+		;;
+	-h | --help) usage ;;
+	-*) usage ;;
+	*)
+		ROOTS+=("$1")
+		shift
+		;;
+	esac
+done
+case "$DAYS" in '' | *[!0-9]* | 0) usage ;; esac
+if [ "${#ROOTS[@]}" = 0 ]; then
+	ROOTS=("${MUSE_SESSIONS_ROOT:-$HOME/.local/share/muse/sessions}")
+fi
+
+REMOVABLE=0
+KEPT=0
+FAILED=0
+FREED_KB=0
+
+guarded_root() {
+	local r="$1"
+	[ -d "$r" ] || {
+		echo "skip: $r is not a directory" >&2
+		return 1
+	}
+	case "$r" in
+	*/sessions | */sessions/) return 0 ;;
+	*)
+		echo "skip: $r does not look like a muse sessions root" >&2
+		return 1
+		;;
+	esac
+}
+
+consider() {
+	local d="$1" size
+	if [ -n "$(find "$d" -maxdepth 1 -name '*.lock' -print -quit 2>/dev/null)" ]; then
+		echo "kept: $d (live lock present)"
+		KEPT=$((KEPT + 1))
+		return 0
+	fi
+	size=$(du -sk -- "$d" 2>/dev/null | cut -f1)
+	[ -n "$size" ] || size=0
+	if [ "$APPLY" = 0 ]; then
+		echo "would remove: $d (${size} KB)"
+		REMOVABLE=$((REMOVABLE + 1))
+		FREED_KB=$((FREED_KB + size))
+		return 0
+	fi
+	if rm -rf -- "$d"; then
+		echo "removed: $d (${size} KB)"
+		REMOVABLE=$((REMOVABLE + 1))
+		FREED_KB=$((FREED_KB + size))
+	else
+		echo "kept: $d (rm -rf failed)"
+		FAILED=$((FAILED + 1))
+	fi
+}
+
+for ROOT in "${ROOTS[@]}"; do
+	guarded_root "$ROOT" || continue
+	# dated session logs: <ROOT>/YYYY/MM/DD older than retention
+	while IFS= read -r d; do
+		[ -n "$d" ] && consider "$d"
+	done < <(find "$ROOT" -mindepth 3 -maxdepth 3 -type d -mtime +"$DAYS" \
+		-path "$ROOT/[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]" 2>/dev/null)
+	# view caches: <ROOT>/.msp-view-*/<uuid> older than retention
+	while IFS= read -r d; do
+		[ -n "$d" ] && consider "$d"
+	done < <(find "$ROOT" -mindepth 2 -maxdepth 2 -type d -mtime +"$DAYS" \
+		-path "$ROOT/.msp-view-*" 2>/dev/null)
+done
+
+if [ "$APPLY" = 0 ]; then
+	echo "prune: $REMOVABLE removable, $KEPT kept, about $((FREED_KB / 1024)) MB on dry run"
+else
+	echo "prune: $REMOVABLE removed, $KEPT kept, $FAILED failed, about $((FREED_KB / 1024)) MB reclaimed"
+	[ "$FAILED" = 0 ]
+fi

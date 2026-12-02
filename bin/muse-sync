@@ -1,0 +1,297 @@
+#!/usr/bin/env bash
+# muse-sync: track the muse global config in muse/ and compare or link it against the live copy.
+# usage: bin/muse-sync [--check | --apply]
+#   no flag   print a diff for each tracked file that differs, and the state of each skill link. exit 0. nothing is written.
+#   --check   same report. exit 1 when a live file or skill link is missing or differs. nothing is written.
+#   --apply   back up each live file to $BACKUP_DIR/<f>.<utc-stamp>, then replace it with a symlink to
+#             $MUSE_SRC/<f>. link each $SKILLS_SRC/<id> dir to $LIVE_DIR/skills/<id>.
+#             refuses (exit 1, nothing changed) when a source is missing or not equal to muse/<f>, when the
+#             source clone has uncommitted tracked changes, or when no skill is found.
+# tracked files: settings.json as a real copy (muse rewrites it itself); AGENTS.md approval-policy.json
+# mcp-filesystem-muse.sh agents/*.md (every muse/agents/*.md) as links.
+# a real dir at $LIVE_DIR/skills/<id> is never replaced: it is reported as skip.
+# auth, trust and key files are never read.
+# env: MUSE_HOME (default ~/.config/muse), MUSE_SRC_DIR (default ~/.local/share/muse/home; the source clone
+#      of this repo, so tracked files live under $MUSE_SRC_DIR/muse), MUSE_SKILLS_SRC (default ~/.kiro/skills),
+#      MUSE_BACKUP_DIR (default ~/.local/state/muse-core/muse-backups)
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SRC_DIR="$ROOT/muse"
+LIVE_DIR="${MUSE_HOME:-$HOME/.config/muse}"
+SRC_BASE="${MUSE_SRC_DIR:-$HOME/.local/share/muse/home}"
+MUSE_SRC="$SRC_BASE/muse"
+SKILLS_SRC="${MUSE_SKILLS_SRC:-$HOME/.kiro/skills}"
+BACKUP_DIR="${MUSE_BACKUP_DIR:-$HOME/.local/state/muse-core/muse-backups}"
+FILES=(settings.json AGENTS.md approval-policy.json mcp-filesystem-muse.sh)
+shopt -s nullglob
+for agent in "$SRC_DIR"/agents/*.md; do FILES+=("agents/$(basename "$agent")"); done
+shopt -u nullglob
+
+usage() {
+	echo "usage: bin/muse-sync [--check | --apply]" >&2
+	exit 2
+}
+
+MODE=report
+case "${1:-}" in
+"") ;;
+--check) MODE=check ;;
+--apply) MODE=apply ;;
+*) usage ;;
+esac
+[ $# -le 1 ] || usage
+
+# the repo copies are the source of truth, so validate them before any comparison.
+jq -e '.schema_version == 1' "$SRC_DIR/settings.json" >/dev/null 2>&1 ||
+	{
+		echo "[FAIL] muse/settings.json is not valid json with schema_version 1" >&2
+		exit 1
+	}
+jq empty "$SRC_DIR/approval-policy.json" >/dev/null 2>&1 ||
+	{
+		echo "[FAIL] muse/approval-policy.json is not valid json" >&2
+		exit 1
+	}
+[ -x "$SRC_DIR/mcp-filesystem-muse.sh" ] ||
+	{
+		echo "[FAIL] muse/mcp-filesystem-muse.sh is missing or not executable" >&2
+		exit 1
+	}
+[ "${#FILES[@]}" -gt 4 ] ||
+	{
+		echo "[FAIL] muse/agents has no *.md files" >&2
+		exit 1
+	}
+for agent in "$SRC_DIR"/agents/*.md; do
+	[ "$(head -n 1 "$agent")" = "---" ] ||
+		{
+			echo "[FAIL] $agent has no yaml frontmatter" >&2
+			exit 1
+		}
+done
+
+# files muse rewrites itself (settings.json on /model and similar). they are installed as a
+# real copy, never a link, so muse writes never dirty the source clone. compared as json.
+COPY_FILES=(settings.json)
+is_copy() {
+	local c
+	for c in "${COPY_FILES[@]}"; do [ "$c" = "$1" ] && return 0; done
+	return 1
+}
+
+# prints linked | same | missing | differs for one tracked file.
+state_of() {
+	local f="$1" live="$LIVE_DIR/$1"
+	if is_copy "$f"; then
+		if [ -L "$live" ]; then
+			echo differs
+		elif [ ! -e "$live" ]; then
+			echo missing
+		elif [ "$(jq -S . "$SRC_DIR/$f" 2>/dev/null)" = "$(jq -S . "$live" 2>/dev/null)" ]; then
+			echo same
+		else
+			echo differs
+		fi
+		return 0
+	fi
+	if [ -L "$live" ] && [ "$(readlink -f "$live")" = "$(readlink -f "$MUSE_SRC/$f")" ]; then
+		echo linked
+	elif [ ! -e "$live" ]; then
+		echo missing
+	elif cmp -s "$SRC_DIR/$f" "$live"; then
+		echo same
+	else
+		echo differs
+	fi
+}
+
+# prints the ids of shared skills: each dir under $SKILLS_SRC that holds SKILL.md.
+skill_ids() {
+	local d
+	[ -d "$SKILLS_SRC" ] || return 0
+	for d in "$SKILLS_SRC"/*/; do
+		[ -f "$d/SKILL.md" ] && basename "$d"
+	done
+	return 0
+}
+
+# prints linked | real | missing | differs for one skill link. real means a real dir, never replaced.
+skill_state_of() {
+	local id="$1" live="$LIVE_DIR/skills/$1" src="$SKILLS_SRC/$1"
+	if [ -L "$live" ]; then
+		if [ "$(readlink -f "$live")" = "$(readlink -f "$src")" ]; then
+			echo linked
+		else
+			echo differs
+		fi
+	elif [ -d "$live" ]; then
+		echo real
+	elif [ -e "$live" ]; then
+		echo differs
+	else
+		echo missing
+	fi
+}
+
+DIFFS=0
+report_one() {
+	local f="$1" st
+	st="$(state_of "$f")"
+	case "$st" in
+	linked | same) echo "same     $f ($st)" ;;
+	missing)
+		echo "missing  $LIVE_DIR/$f"
+		DIFFS=1
+		;;
+	differs)
+		echo "differs  $f"
+		diff -u --label "muse/$f" --label "live/$f" "$SRC_DIR/$f" "$LIVE_DIR/$f" || true
+		DIFFS=1
+		;;
+	esac
+}
+
+report_skill() {
+	local id="$1" st
+	st="$(skill_state_of "$id")"
+	case "$st" in
+	linked) echo "same     skills/$id (linked)" ;;
+	real) echo "skip     skills/$id ($LIVE_DIR/skills/$id is a real dir, not replaced)" ;;
+	missing)
+		echo "missing  $LIVE_DIR/skills/$id"
+		DIFFS=1
+		;;
+	differs)
+		echo "differs  skills/$id"
+		DIFFS=1
+		;;
+	esac
+}
+
+apply_one() {
+	local f="$1" st target stamp bk
+	st="$(state_of "$f")"
+	[ "$st" != linked ] || {
+		echo "linked   $f (already)"
+		return 0
+	}
+	if is_copy "$f" && [ "$st" = same ]; then
+		echo "copied   $f (already)"
+		return 0
+	fi
+	target="$MUSE_SRC/$f"
+	if [ ! -f "$target" ] || ! cmp -s "$SRC_DIR/$f" "$target"; then
+		echo "[FAIL] $target is missing or differs from muse/$f. update the source clone first, nothing linked" >&2
+		return 1
+	fi
+	mkdir -p "$(dirname "$LIVE_DIR/$f")"
+	if [ -e "$LIVE_DIR/$f" ] || [ -L "$LIVE_DIR/$f" ]; then
+		stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+		bk="$BACKUP_DIR/${f//\//__}.$stamp"
+		mkdir -p "$BACKUP_DIR"
+		cp -L "$LIVE_DIR/$f" "$bk"
+		echo "backup   $LIVE_DIR/$f -> $bk"
+		rm -f -- "$LIVE_DIR/$f"
+	fi
+	if is_copy "$f"; then
+		cp -- "$target" "$LIVE_DIR/$f"
+		echo "copied   $target -> $LIVE_DIR/$f"
+		return 0
+	fi
+	ln -s "$target" "$LIVE_DIR/$f"
+	echo "linked   $LIVE_DIR/$f -> $target"
+}
+
+apply_skill() {
+	local id="$1" st live="$LIVE_DIR/skills/$1" src="$SKILLS_SRC/$1" stamp bk
+	st="$(skill_state_of "$id")"
+	case "$st" in
+	linked)
+		echo "linked   skills/$id (already)"
+		return 0
+		;;
+	real)
+		echo "skip     skills/$id ($live is a real dir, not replaced)"
+		return 0
+		;;
+	differs)
+		stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+		mkdir -p "$BACKUP_DIR"
+		bk="$BACKUP_DIR/skills__$id.$stamp"
+		if [ -L "$live" ]; then
+			readlink "$live" >"$bk.link"
+			echo "backup   $live -> $bk.link (link target)"
+		else
+			cp -L "$live" "$bk"
+			echo "backup   $live -> $bk"
+		fi
+		rm -f -- "$live"
+		;;
+	esac
+	mkdir -p "$LIVE_DIR/skills"
+	ln -s "$src" "$live"
+	echo "linked   $live -> $src"
+}
+
+# prints the first tracked source file with uncommitted changes, or nothing when clean.
+# outside a git clone there is nothing to check, so it reports clean.
+dirty_tracked() {
+	local f
+	command -v git >/dev/null 2>&1 || return 1
+	git -C "$SRC_BASE" rev-parse --git-dir >/dev/null 2>&1 || return 1
+	for f in "${FILES[@]}"; do
+		if [ -n "$(git -C "$SRC_BASE" status --porcelain --untracked-files=no -- "muse/$f" 2>/dev/null)" ]; then
+			printf 'muse/%s' "$f"
+			return 0
+		fi
+	done
+	return 1
+}
+
+rc=0
+if [ "$MODE" = apply ]; then
+	# preflight: refuse before any write when any source copy is missing or stale,
+	# when the source clone carries uncommitted tracked changes, or when no skill is found
+	for f in "${FILES[@]}"; do
+		[ "$(state_of "$f")" = linked ] && continue
+		if [ ! -f "$MUSE_SRC/$f" ] || ! cmp -s "$SRC_DIR/$f" "$MUSE_SRC/$f"; then
+			echo "[FAIL] $MUSE_SRC/$f is missing or differs from muse/$f. update the source clone first, nothing linked" >&2
+			rc=1
+		fi
+	done
+	if dirty="$(dirty_tracked)"; then
+		echo "[FAIL] source clone has uncommitted tracked changes to $dirty. commit or stash there first, nothing linked" >&2
+		rc=1
+	fi
+	[ -n "$(skill_ids)" ] || {
+		echo "[FAIL] no skill with SKILL.md under $SKILLS_SRC. nothing linked" >&2
+		rc=1
+	}
+	[ "$rc" = 0 ] || exit 1
+fi
+for f in "${FILES[@]}"; do
+	if [ "$MODE" = apply ]; then
+		apply_one "$f" || rc=1
+	else
+		report_one "$f"
+	fi
+done
+while IFS= read -r id; do
+	[ -n "$id" ] || continue
+	if [ "$MODE" = apply ]; then
+		apply_skill "$id" || rc=1
+	else
+		report_skill "$id"
+	fi
+done < <(skill_ids)
+
+if [ "$MODE" = apply ]; then
+	exit "$rc"
+fi
+if [ "$MODE" = check ] && [ "$DIFFS" = 1 ]; then
+	echo "muse-sync: live config or skill links differ from muse/ and the shared skills. run bin/muse-sync to see the diff." >&2
+	exit 1
+fi
+[ "$MODE" = report ] && [ "$DIFFS" = 1 ] && echo "dry run. nothing written. pass --apply to link the live files and skills to the source clone."
+exit 0
