@@ -120,7 +120,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.kiro/hooks/floor.sh",
+            "command": "bash ~/.local/share/muse/home/hooks/floor-muse.sh",
             "timeout": 10
           }
         ]
@@ -132,7 +132,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.kiro/hooks/session-start.sh",
+            "command": "bash ~/.local/share/muse/home/hooks/session-start-muse.sh",
             "timeout": 10
           }
         ]

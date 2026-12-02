@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# muse-self-update: keep the muse home (a git clone of this repo, default ~/.local/share/muse/home) on current origin/main.
+# usage: bin/muse-self-update [--no-fetch]
+# fetches origin main (skipped with --no-fetch, and when FETCH_HEAD is under 10 minutes old unless MUSE_SELF_UPDATE_FORCE=1),
+# then: on main and clean (no tracked changes) and behind -> git pull --ff-only. not on main, dirty, or diverged -> warn, change nothing.
+# stdout: nothing when current, one line "muse-home: ..." for an update or a warning. exit 0 always except usage (2).
+# never touches the live config (~/.config/muse): only the source clone moves.
+# env: MUSE_SRC_DIR (default ~/.local/share/muse/home, tests point it at a fixture clone)
+set -uo pipefail
+SRC="${MUSE_SRC_DIR:-$HOME/.local/share/muse/home}"
+NOFETCH=0
+case "${1:-}" in "") ;; --no-fetch) NOFETCH=1 ;; *)
+	sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' >&2
+	exit 2
+	;;
+esac
+g() { git -C "$SRC" "$@"; }
+g rev-parse --git-dir >/dev/null 2>&1 || {
+	echo "muse-home: $SRC is not a git clone, nothing updates it"
+	exit 0
+}
+if [ "$NOFETCH" = 0 ]; then
+	fh="$(g rev-parse --git-path FETCH_HEAD)"
+	case "$fh" in /*) ;; *) fh="$SRC/$fh" ;; esac
+	if [ "${MUSE_SELF_UPDATE_FORCE:-0}" = 1 ] || [ -z "$(find "$fh" -mmin -10 2>/dev/null)" ]; then
+		timeout 20 git -C "$SRC" fetch -q origin main 2>/dev/null || {
+			echo "muse-home: fetch of origin main failed, source clone may be stale"
+			exit 0
+		}
+	fi
+fi
+branch="$(g branch --show-current)"
+behind="$(g rev-list --count HEAD..origin/main 2>/dev/null || echo 0)"
+ahead="$(g rev-list --count origin/main..HEAD 2>/dev/null || echo 0)"
+dirty="$(g status --porcelain --untracked-files=no | wc -l | tr -d ' ')"
+if [ "$branch" != main ]; then
+	echo "muse-home: $SRC is on '${branch:-detached HEAD}', not main. global config is not the shipped one. fix: git -C $SRC switch main"
+	exit 0
+fi
+[ "$behind" -gt 0 ] || exit 0
+if [ "$dirty" -gt 0 ]; then
+	echo "muse-home: $SRC is $behind commit(s) behind origin/main and has $dirty uncommitted tracked change(s), not pulling. fix: commit or stash there, then git -C $SRC pull --ff-only"
+	exit 0
+fi
+if [ "$ahead" -gt 0 ]; then
+	echo "muse-home: $SRC has $ahead local commit(s) not on origin/main and is $behind behind, not pulling"
+	exit 0
+fi
+if g pull -q --ff-only origin main >/dev/null 2>&1; then
+	echo "muse-home: pulled $behind commit(s), now $(g rev-parse --short HEAD)"
+else
+	echo "muse-home: git pull --ff-only failed in $SRC"
+fi
+exit 0
