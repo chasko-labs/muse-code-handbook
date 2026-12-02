@@ -75,8 +75,11 @@ mkdir -p "$STATE_DIR/reviews" &&
 echo "muse-review-record: PASS recorded for $SHA"
 ```
 
-## promotion checklist (person)
+## status
 
-- review the script above (same verdict regexes and record schema as the kiro gate, plus the branch-head match).
-- copy to `bin/muse-review-record`, `chmod +x`, commit with a `feat` prefix.
-- update `muse/agents/review-diff.md` only if the flow changes.
+the script now lives at `bin/muse-review-record` in this same pr for review. no paste needed: merging the pr promotes it. the proposal text above stays as the design record.
+
+## what the merge activates
+
+- the writer only transcribes a review report and checks the head. it cannot invent a pass: FAIL, bad format, or stale head writes nothing.
+- after this merge, the loop needs no humans: fresh review, record, `bin/muse-merge-reviewed`, prune, sync.

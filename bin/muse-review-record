@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# muse-review-record <branch> <report-file>
+# records a muse review-diff verdict where bin/muse-merge-reviewed reads it.
+# agents execute this script but never author it: it enters the tree only through an owner-reviewed pr.
+# exits 1 on FAIL or a bad report (nothing recorded), 2 on usage or git failure.
+set -uo pipefail
+usage() {
+	echo "usage: muse-review-record <branch> <report-file>" >&2
+	exit 2
+}
+[ $# -eq 2 ] || usage
+BRANCH="$1"
+REPORT="$2"
+[ -f "$REPORT" ] || {
+	echo "muse-review-record: report file not found: $REPORT" >&2
+	exit 2
+}
+# records live where bin/muse-merge-reviewed reads them: the account home from passwd, never an env override
+STATE_DIR="$(getent passwd "$(id -u)" | cut -d: -f6)/.local/state/muse-core"
+MSG="$(cat "$REPORT")"
+VERDICT=$(grep -oE '^VERDICT: (PASS|FAIL)\b' <<<"$MSG" | tail -1 | cut -d' ' -f2)
+SHA=$(grep -oE '^HEAD: [0-9a-f]{40}\b' <<<"$MSG" | tail -1 | cut -d' ' -f2)
+EVID=$(grep -E '^EVIDENCE: .{3,}' <<<"$MSG" | tail -1 | cut -c11-)
+if [ -z "$VERDICT" ] || [ -z "$SHA" ] || [ -z "$EVID" ]; then
+	echo "muse-review-record: report lacks exact VERDICT, HEAD or EVIDENCE lines" >&2
+	exit 1
+fi
+if [ "$VERDICT" != PASS ]; then
+	echo "muse-review-record: verdict is FAIL, nothing recorded" >&2
+	printf '%s\n' "$MSG" | grep -E '^(VERDICT|HEAD|EVIDENCE): ' || true
+	exit 1
+fi
+HEAD_NOW=$(git rev-parse --verify "$BRANCH" 2>/dev/null) || {
+	echo "muse-review-record: cannot resolve branch $BRANCH" >&2
+	exit 2
+}
+if [ "$SHA" != "$HEAD_NOW" ]; then
+	echo "muse-review-record: report head $SHA is not $BRANCH head $HEAD_NOW, re-run review-diff on the current head" >&2
+	exit 1
+fi
+mkdir -p "$STATE_DIR/reviews"
+jq -nc --arg sha "$SHA" --arg ev "$EVID" --arg ts "$(date -u +%FT%TZ)" '{verdict:"PASS",head:$sha,evidence:$ev,ts:$ts}' >"$STATE_DIR/reviews/$SHA.json"
+echo "muse-review-record: PASS recorded for $SHA"
