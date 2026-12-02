@@ -7,7 +7,7 @@
 # exit 0 allow, exit 2 block with the reason on stderr. each block appends one line to denials.jsonl.
 set -uo pipefail
 
-STATE_DIR="${KIRO_CORE_STATE_DIR:-$HOME/.local/state/kiro-core}"
+STATE_DIR="${MUSE_CORE_STATE_DIR:-$HOME/.local/state/muse-core}"
 
 deny() {
 	local rule="$1" msg="$2" tool="${TOOL:-unknown}"
@@ -76,12 +76,25 @@ is_read_tool() {
 	case "$TOOL" in *read_file | *read_text_file | *read_multiple_files | *read_media_file | *fs_read) return 0 ;; esac
 	return 1
 }
+# muse review records live in the muse state dir. the promoted bin/muse-review-record writes them;
+# agents execute it, never author it. reads inspect freely, writes stay denied.
+MUSE_RV_MSG="review records are written only by the promoted record writer. dispatch review-diff on the head, then record it"
+MUSE_RV_A=muse-core
+MUSE_RV_B=reviews
+# a lowered text both names the muse records dir and carries a write: a redirect, a file-mutation verb,
+# an in-place edit, an open-for-write mode argument, or a writeFile call. a bare interpreter
+# (python3 -c json.load) is a read and passes.
+MUSE_WRITE='([>]|(^|[^a-z])(tee|cp|mv|ln|touch|install|rsync|dd|truncate|sponge|tar|bsdtar|zip|unzip|curl|wget)([[:space:]]|$|[(])|sed[[:space:]]+-i|jq[^|;&]*--?in-place)'
+MUSE_OPENWRITE='\.write|writefile|,[[:space:]]*[wax]'
 if [ -n "$TARGET" ]; then
 	# shellcheck disable=SC2088 # a literal ~/ is the path text agents send
 	case "$TARGET" in "~/"*) RT="$HOME/${TARGET#\~/}" ;; /*) RT="$TARGET" ;; *) RT="${EVENT_CWD:-$PWD}/$TARGET" ;; esac
 	RT=$(realpath -m -- "$RT" 2>/dev/null || printf '%s' "$RT")
 	if ! is_read_tool; then
 		case "$RT" in */.local/state/kiro-core/reviews | */.local/state/kiro-core/reviews/*) deny review-record "$RV_MSG" ;; esac
+	fi
+	if ! is_read_tool; then
+		case "$RT" in */.local/state/muse-core/reviews | */.local/state/muse-core/reviews/*) deny review-record "$MUSE_RV_MSG" ;; esac
 	fi
 	# credential files: written by a person (aws configure, ssm, muse login), never by an agent tool
 	case "$RT" in
@@ -100,6 +113,11 @@ if [ -n "$CONTENT" ]; then
 	[[ "$RVC" == "#!"* ]] && IS_SCRIPT=1
 	if [ "$IS_SCRIPT" = 1 ] && [[ "$RVC" == *"$RV_A"* && "$RVC" == *"$RV_B"* && "$RVC" =~ $RVC_WRITE ]]; then
 		deny review-record "$RV_MSG"
+	fi
+	if [ "$IS_SCRIPT" = 1 ] && [[ "$RVC" == *"$MUSE_RV_A"* && "$RVC" == *"$MUSE_RV_B"* ]]; then
+		if [[ "$RVC" =~ $MUSE_WRITE ]] || [[ "$RVC" =~ $MUSE_OPENWRITE ]]; then
+			deny review-record "$MUSE_RV_MSG"
+		fi
 	fi
 fi
 [ -n "$CMD" ] || exit 0
@@ -157,6 +175,11 @@ RVT=$(printf '%s %s' "$TEXT" "${EVENT_CWD,,}" | tr -d "'\"\\\\" | sed -E 's#[0-9
 RV_WRITE='([>]|(^|[^a-z])(tee|cp|mv|ln|touch|install|rsync|dd|truncate|sponge|tar|bsdtar|zip|unzip|curl|wget|python3?|perl|node|ruby|php|jq[^|;&]*--?in-place)([[:space:]]|$)|sed[[:space:]]+-i)'
 if [[ "$RVT" == *reviews* ]] && [[ "$RVT" == *kiro-core* ]] && [[ "$RVT" =~ $RV_WRITE ]]; then
 	deny review-record "$RV_MSG"
+fi
+if [[ "$RVT" == *reviews* ]] && [[ "$RVT" == *muse-core* ]]; then
+	if [[ "$RVT" =~ $MUSE_WRITE ]] || [[ "$RVT" =~ $MUSE_OPENWRITE ]]; then
+		deny review-record "$MUSE_RV_MSG"
+	fi
 fi
 # heredoc bodies are data (a script for a remote host, a file body, a pr body), not commands run here: drop them first
 BODYLESS=$(printf '%s\n' "$TEXT" | awk '

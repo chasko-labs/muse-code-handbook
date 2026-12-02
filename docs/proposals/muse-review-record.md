@@ -2,19 +2,17 @@
 
 ## problem
 
-`bin/merge-reviewed` merges only with a `reviews/<head-sha>.json` PASS record.
-in kiro sessions `hooks/require-evidence.sh` writes that record from outside any
-tool call. muse has no equivalent writer, so a muse review-diff verdict never
-becomes a record: merges never get attempted.
+`bin/muse-merge-reviewed` merges only with a `reviews/<head-sha>.json` PASS record.
+muse has no record writer: a review-diff verdict never becomes a record, so merges
+never get attempted.
 
 ## why this ships as a proposal, not a script
 
-the floor `review-record` rule blocks any agent-authored file that writes the
+the floor `review-record` rule denies any agent-authored file that writes the
 records dir. that wall is correct: a writer the agent can author is a writer
-the agent can forge. the kiro hook is trusted because it predates the rule
-and runs outside tool calls. the muse writer needs the same standing: review
-here, then a person promotes it to `bin/muse-review-record` (`chmod +x`).
-agents execute it, never author it.
+the agent can forge. the writer needs the same standing as the kiro hook:
+reviewed here, then a person promotes it to `bin/muse-review-record`
+(`chmod +x`). agents execute it, never author it.
 
 ## flow after promotion
 
@@ -23,15 +21,15 @@ agents execute it, never author it.
    `bin/muse-review-record <branch> <report-file>`.
 3. the script parses the trailing VERDICT, HEAD and EVIDENCE lines, refuses
    anything but PASS, refuses a HEAD that is not the current branch head
-   (stale PASS reuse), and writes the same json shape require-evidence.sh
-   writes. merge-reviewed then works unchanged.
+   (stale PASS reuse), and writes the record. `bin/muse-merge-reviewed`
+   then merges on the exact head.
 4. FAIL writes nothing and exits 1. the lead fixes and re-dispatches.
 
 ## proposed script
 
 ```bash
 #!/usr/bin/env bash
-# muse-review-record: record a muse review-diff verdict where bin/merge-reviewed reads it.
+# muse-review-record: record a muse review-diff verdict where bin/muse-merge-reviewed reads it.
 # usage: bin/muse-review-record <branch> <report-file>
 set -uo pipefail
 
@@ -48,8 +46,8 @@ REPORT="$2"
 	exit 2
 }
 
-# records live where bin/merge-reviewed reads them: the account home from passwd, never an env override
-STATE_DIR="$(getent passwd "$(id -u)" | cut -d: -f6)/.local/state/kiro-core"
+# records live where bin/muse-merge-reviewed reads them: the account home from passwd, never an env override
+STATE_DIR="$(getent passwd "$(id -u)" | cut -d: -f6)/.local/state/muse-core"
 
 MSG="$(cat "$REPORT")"
 VERDICT=$(grep -oE '^VERDICT: (PASS|FAIL)\b' <<<"$MSG" | tail -1 | cut -d' ' -f2)
@@ -79,7 +77,6 @@ echo "muse-review-record: PASS recorded for $SHA"
 
 ## promotion checklist (person)
 
-- review the script above against `hooks/require-evidence.sh` (same verdict
-  regexes, same record schema, plus the branch-head match).
+- review the script above (same verdict regexes and record schema as the kiro gate, plus the branch-head match).
 - copy to `bin/muse-review-record`, `chmod +x`, commit with a `feat` prefix.
 - update `muse/agents/review-diff.md` only if the flow changes.

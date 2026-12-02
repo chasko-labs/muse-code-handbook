@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# muse-merge-reviewed <pr-number> [--repo owner/name]
+# squash-merges a pull request only when a review-diff PASS record exists for the exact head sha.
+# records live in the muse state dir and are written only by the promoted bin/muse-review-record,
+# which agents execute but never author. a commit pushed after the PASS changes the head sha and
+# invalidates the record. local branch cleanup stays with bin/prune-contained, which proves safety
+# separately; this script only merges.
+set -euo pipefail
+usage() {
+	echo "usage: muse-merge-reviewed <pr-number> [--repo owner/name]" >&2
+	exit 2
+}
+PR="${1:-}"
+[[ "$PR" =~ ^[0-9]+$ ]] || usage
+shift
+if [ $# -gt 0 ]; then
+	[ $# -eq 2 ] && [ "$1" = --repo ] && [[ "$2" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || usage
+fi
+# the record path comes from the account's home in passwd, not from HOME or any env override, so a caller
+# cannot point the gate at a record it wrote somewhere else
+STATE_DIR="$(getent passwd "$(id -u)" | cut -d: -f6)/.local/state/muse-core"
+SHA=$(gh pr view "$PR" "$@" --json headRefOid -q .headRefOid)
+[ -n "$SHA" ] || {
+	echo "muse-merge-reviewed: cannot read head sha of pr $PR" >&2
+	exit 1
+}
+REC="$STATE_DIR/reviews/$SHA.json"
+if [ ! -f "$REC" ] || ! jq -e '.verdict == "PASS"' "$REC" >/dev/null 2>&1; then
+	echo "muse-merge-reviewed: no review-diff PASS for head $SHA. dispatch review-diff on the head, record it, then retry" >&2
+	exit 1
+fi
+gh pr merge "$PR" "$@" --squash --match-head-commit "$SHA"
+exit 0
