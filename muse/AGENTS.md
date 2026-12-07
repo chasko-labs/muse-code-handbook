@@ -62,5 +62,6 @@ muse reads this file as its global rule file. The shared rules match `~/.kiro/AG
 ## state
 
 - Keep one STATUS.md per project, updated before a session ends.
+- Before handing off or ending work, check muse-code-handbook/muse/agents for a dispatchable profile (build-part, review-diff, scouts) and delegate what fits instead of doing it inline.
 - Delete what you created and replaced (branch, temp file, stack) in the same session. Record each deletion in STATUS.md.
 - Task state for the muse build is in `~/.kiro/session-memory/muse-code-orchestrator.md`. Read it for the current state.
